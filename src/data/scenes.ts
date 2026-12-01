@@ -1,7 +1,7 @@
 // One simulated day, and the single place to tune it. A clock runs through the
 // day faster than real time (it is only ever shown as the wall clock over his desk); each scene starts when the clock reaches its `from`
 // and the light, sky and page palette follow the clock continuously (`sky`).
-// Character3D.astro reads all of this and never hard-codes a scene or a time.
+// FeltStage.astro reads all of this and never hard-codes a scene or a time.
 //
 // Clock times are hours on a 24 h dial: 13 is 1:00 pm, 17.5 is 5:30 pm.
 export type SceneId = "work" | "farm" | "surf";
