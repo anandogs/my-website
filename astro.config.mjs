@@ -8,5 +8,6 @@ export default defineConfig({
   integrations: [sitemap({ filter: (page) => !page.includes('/random1') })],
   // Pages stay static; only src/pages/api/* opt out of prerendering and run on Vercel.
   // Web Analytics: cookieless visit counts, read in the Vercel dashboard.
-  adapter: vercel({ webAnalytics: { enabled: true } }),
+  // maxDuration: the agent `ask` tool waits up to 4 min for a Telegram reply.
+  adapter: vercel({ webAnalytics: { enabled: true }, maxDuration: 300 }),
 });

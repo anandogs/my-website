@@ -1,14 +1,14 @@
-// MCP server (Streamable HTTP, JSON responses only) with one tool: notify Anando.
+// MCP server (Streamable HTTP, JSON responses only): notify Anando, or ask and wait for his reply.
 // Auth: Authorization: Bearer <AGENT_TOKENS token>.
 import type { APIRoute } from "astro";
-import { agentFor, send } from "../../lib/notify";
+import { agentFor, ask, send } from "../../lib/notify";
 
 export const prerender = false;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const tool = {
+const tools = [{
   name: "notify",
   description: "Send Anando a push notification (phone + watch). Use when work is done or you need his attention.",
   inputSchema: {
@@ -19,7 +19,18 @@ const tool = {
     },
     required: ["message"],
   },
-};
+}, {
+  name: "ask",
+  description:
+    "Ask Anando a question and wait up to 4 minutes for his reply (he answers from phone/watch). Returns his reply text, or says there was no reply.",
+  inputSchema: {
+    type: "object",
+    properties: { question: { type: "string", description: "The question. Up to 1000 chars." } },
+    required: ["question"],
+  },
+}];
+
+const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError && { isError }) });
 
 export const POST: APIRoute = async ({ request }) => {
   const agent = agentFor(request.headers.get("authorization"));
@@ -41,17 +52,21 @@ export const POST: APIRoute = async ({ request }) => {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools: [tool] });
+      return reply({ tools });
     case "tools/call": {
-      const args = msg.params?.arguments ?? {};
-      const message = typeof args.message === "string" ? args.message.trim() : "";
-      if (msg.params?.name !== "notify" || !message)
-        return reply({ content: [{ type: "text", text: "Need tool 'notify' with a message." }], isError: true });
+      const { name, arguments: args = {} } = msg.params ?? {};
+      const body = String((name === "ask" ? args.question : args.message) ?? "").trim();
+      if (!body || (name !== "notify" && name !== "ask"))
+        return reply(text("Use 'notify' with a message or 'ask' with a question.", true));
       try {
-        await send(agent, message, typeof args.title === "string" ? args.title.trim() : undefined);
-        return reply({ content: [{ type: "text", text: "Sent." }] });
+        if (name === "notify") {
+          await send(agent, body, typeof args.title === "string" ? args.title.trim() : undefined);
+          return reply(text("Sent."));
+        }
+        const answer = await ask(agent, body);
+        return reply(text(answer === null ? "No reply from Anando within 4 minutes." : `Anando replied: ${answer}`));
       } catch {
-        return reply({ content: [{ type: "text", text: "Could not deliver." }], isError: true });
+        return reply(text("Could not deliver.", true));
       }
     }
     default:
