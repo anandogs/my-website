@@ -1,7 +1,8 @@
 // Agents on Anando's machines ping his phone/watch: token check + Telegram relay.
 // Replies: Telegram webhook stores them in private Blob as replies/<question message_id>.json.
+// Open questions sit in pending/<message_id>.json; a plain (non-swipe) reply answers the oldest (FIFO).
 import { createHash, timingSafeEqual } from "node:crypto";
-import { get, put } from "@vercel/blob";
+import { del, get, list, put } from "@vercel/blob";
 
 export const env = (key: string): string | undefined =>
   (import.meta.env?.[key] as string | undefined) ?? process.env[key];
@@ -43,45 +44,69 @@ export const send = (agent: string, message: string, title?: string) =>
   telegram([`🤖 ${agent}`, ...(title ? [clip(title, 100)] : []), "", clip(message, 1000)].join("\n"));
 
 const blobToken = () => env("BLOB_READ_WRITE_TOKEN");
-const replyPath = (questionId: number) => `replies/${questionId}.json`;
+const replyPath = (id: number) => `replies/${id}.json`;
+const pendingPath = (id: number) => `pending/${id}.json`;
 
-export const saveReply = (questionId: number, text: string) =>
-  put(replyPath(questionId), JSON.stringify({ text, at: new Date().toISOString() }), {
+const write = (path: string, body: unknown) =>
+  put(path, JSON.stringify(body), {
     access: "private",
     allowOverwrite: true,
     contentType: "application/json",
     token: blobToken(),
   });
 
-async function readReply(questionId: number): Promise<string | null> {
+async function read(path: string): Promise<Record<string, string> | null> {
   try {
-    const file = await get(replyPath(questionId), { access: "private", token: blobToken() });
+    const file = await get(path, { access: "private", token: blobToken() });
     if (!file || file.statusCode !== 200) return null;
-    return JSON.parse(await new Response(file.stream).text()).text ?? null;
+    return JSON.parse(await new Response(file.stream).text());
   } catch {
     return null;
   }
 }
 
-/** Asks Anando, then polls for his swipe-reply. null = no reply within waitMs. */
+const close = (id: number) => del(pendingPath(id), { token: blobToken() }).catch(() => {});
+
+/** Telegram message ids grow, so the smallest pending id is the oldest question. */
+export function oldestPending(pathnames: string[]): number | null {
+  const ids = pathnames.map((p) => Number(p.match(/^pending\/(\d+)\.json$/)?.[1])).filter(Number.isFinite);
+  return ids.length ? Math.min(...ids) : null;
+}
+
+/** Stores Anando's answer. questionId null = plain message -> oldest open question. Returns the agent, or null if none waiting. */
+export async function answer(questionId: number | null, text: string): Promise<string | null> {
+  const id = questionId ?? oldestPending((await list({ prefix: "pending/", token: blobToken() })).blobs.map((b) => b.pathname));
+  if (id === null) return null;
+  const pending = await read(pendingPath(id));
+  if (!pending) return null; // already answered or timed out
+  await write(replyPath(id), { text, at: new Date().toISOString() });
+  await close(id);
+  return pending.agent;
+}
+
+/** Asks Anando, then polls for his reply. null = no reply within waitMs. */
 export async function ask(agent: string, question: string, waitMs = 240_000): Promise<string | null> {
-  const id = await send(agent, question, "❓ needs your answer — swipe to reply");
-  const until = Date.now() + waitMs;
-  while (Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 3000));
-    const reply = await readReply(id);
-    if (reply !== null) return reply;
+  const id = await send(agent, question, "❓ needs your answer");
+  await write(pendingPath(id), { agent });
+  try {
+    const until = Date.now() + waitMs;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const reply = await read(replyPath(id));
+      if (reply) return reply.text;
+    }
+    return null;
+  } finally {
+    await close(id);
   }
-  return null;
 }
 
 type Update = { message?: { chat?: { id?: number }; text?: string; reply_to_message?: { message_id?: number; from?: { is_bot?: boolean } } } };
 
-/** A Telegram update -> Anando's reply to a bot question, "not-a-reply", or null (ignore). */
+/** A Telegram update -> Anando's message (questionId set for swipe-replies to the bot), or null (ignore). */
 export function replyFrom(update: Update, chatId: string | undefined) {
   const m = update?.message;
   if (!chatId || !m?.text || String(m.chat?.id) !== chatId) return null;
   const q = m.reply_to_message;
-  if (!q?.message_id || !q.from?.is_bot) return "not-a-reply" as const;
-  return { questionId: q.message_id, text: m.text };
+  return { questionId: q?.message_id && q.from?.is_bot ? q.message_id : null, text: m.text };
 }

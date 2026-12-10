@@ -1,7 +1,7 @@
-// Telegram webhook: Anando's swipe-replies to agent questions, stored for the waiting agent.
+// Telegram webhook: Anando's answers to agent questions (swipe-reply = that question, plain = oldest open).
 // Trust: secret header set at setWebhook (TELEGRAM_WEBHOOK_SECRET) + his chat id only.
 import type { APIRoute } from "astro";
-import { env, replyFrom, same, saveReply, telegram } from "../../lib/notify";
+import { answer, env, replyFrom, same, telegram } from "../../lib/notify";
 
 export const prerender = false;
 
@@ -12,8 +12,10 @@ export const POST: APIRoute = async ({ request }) => {
 
   const reply = replyFrom(await request.json().catch(() => null), env("TELEGRAM_CHAT_ID"));
   try {
-    if (reply === "not-a-reply") await telegram("Swipe-reply to a question so I know which agent it's for.");
-    else if (reply) await saveReply(reply.questionId, reply.text);
+    if (reply) {
+      const agent = await answer(reply.questionId, reply.text);
+      await telegram(agent ? `→ ${agent}` : "No agent is waiting on that.");
+    }
   } catch (error) {
     console.error("telegram webhook", error);
   }
