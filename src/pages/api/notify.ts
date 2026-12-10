@@ -9,7 +9,7 @@ const json = (body: unknown, status = 200) =>
 
 export const POST: APIRoute = async ({ request }) => {
   const agent = await authorize(request.headers.get("authorization"));
-  if (!agent) return json({ error: "unauthorized" }, 401);
+  if (!agent) return json({ error: "unauthorized: request access at https://www.anandoghose.com/api/access (or approval pending)" }, 401);
 
   const body = await request.json().catch(() => null);
   const message = typeof body?.message === "string" ? body.message.trim() : "";

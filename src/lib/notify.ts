@@ -136,14 +136,19 @@ export async function requestAccess(name: string, reason: string): Promise<{ key
   return { key: `${name}.${secret}` };
 }
 
-/** Static AGENT_TOKENS first, then approved machines. */
-export async function authorize(auth: string | null): Promise<string | null> {
+/** Who is calling: static AGENT_TOKENS (always approved), then machines by key. null = unknown key. */
+export async function access(auth: string | null): Promise<{ name: string; status: string } | null> {
   const known = agentFor(auth);
-  if (known) return known;
+  if (known) return { name: known, status: "approved" };
   const k = splitKey(auth);
   if (!k) return null;
   const m = await read(machinePath(k.name));
-  return m?.status === "approved" && same(hash(k.secret), m.hash) ? k.name : null;
+  return m && same(hash(k.secret), m.hash) ? { name: k.name, status: m.status } : null;
+}
+
+export async function authorize(auth: string | null): Promise<string | null> {
+  const who = await access(auth);
+  return who?.status === "approved" ? who.name : null;
 }
 
 /** Telegram commands: /list, /remove <name>. null = not a command. */
