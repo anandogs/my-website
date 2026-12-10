@@ -1,7 +1,7 @@
 // MCP server (Streamable HTTP, JSON responses only): notify Anando, or ask and wait for his reply.
 // Auth: Authorization: Bearer <AGENT_TOKENS token>.
 import type { APIRoute } from "astro";
-import { agentFor, ask, send } from "../../lib/notify";
+import { authorize, ask, send } from "../../lib/notify";
 
 export const prerender = false;
 
@@ -33,7 +33,7 @@ const tools = [{
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError && { isError }) });
 
 export const POST: APIRoute = async ({ request }) => {
-  const agent = agentFor(request.headers.get("authorization"));
+  const agent = await authorize(request.headers.get("authorization"));
   if (!agent) return json({ error: "unauthorized" }, 401);
 
   const msg = await request.json().catch(() => null);

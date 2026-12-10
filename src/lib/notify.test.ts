@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentFor, clip, oldestPending, replyFrom } from "./notify.ts";
+import { agentFor, clip, decision, oldestPending, replyFrom, splitKey, validName } from "./notify.ts";
 
 const tokens = "laptop:abc,server:x:y";
 
@@ -33,8 +33,32 @@ test("replyFrom accepts only Anando's messages; swipe-replies carry the question
   assert.equal(replyFrom({ edited_message: {} } as never, "42"), null);
 });
 
-test("oldestPending is FIFO by numeric message id", () => {
-  assert.equal(oldestPending(["pending/120.json", "pending/99.json", "pending/1000.json"]), 99);
-  assert.equal(oldestPending([]), null);
-  assert.equal(oldestPending(["pending/junk.json"]), null);
+test("oldestPending is FIFO by numeric message id and skips entries older than an hour", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const b = (pathname: string, minsAgo = 1) => ({ pathname, uploadedAt: new Date(now - minsAgo * 60_000) });
+  assert.equal(oldestPending([b("pending/120.json"), b("pending/99.json"), b("pending/1000.json")], now), 99);
+  assert.equal(oldestPending([b("pending/5.json", 61), b("pending/8.json")], now), 8);
+  assert.equal(oldestPending([], now), null);
+  assert.equal(oldestPending([b("pending/junk.json")], now), null);
+});
+
+test("decision reads yes/no loosely, else null", () => {
+  for (const t of ["yes", "Y", "ok", "approve", "👍", "Yes please"]) assert.equal(decision(t), true, t);
+  for (const t of ["no", "N", "reject", "block", "👎", "nope"]) assert.equal(decision(t), false, t);
+  assert.equal(decision("maybe later"), null);
+});
+
+test("validName: lowercase slug 2-32", () => {
+  assert.ok(validName("priya-laptop"));
+  assert.ok(!validName("a"));
+  assert.ok(!validName("Priya"));
+  assert.ok(!validName("x".repeat(33)));
+  assert.ok(!validName("../etc"));
+});
+
+test("splitKey: <name>.<secret>", () => {
+  assert.deepEqual(splitKey("Bearer sonata.abc123"), { name: "sonata", secret: "abc123" });
+  assert.equal(splitKey("Bearer abc123"), null);
+  assert.equal(splitKey(null), null);
+  assert.equal(splitKey("Bearer Bad.x"), null);
 });

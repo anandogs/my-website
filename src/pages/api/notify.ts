@@ -1,6 +1,6 @@
 // Agents ping Anando: POST {message, title?} with Authorization: Bearer <AGENT_TOKENS token>.
 import type { APIRoute } from "astro";
-import { agentFor, send } from "../../lib/notify";
+import { authorize, send } from "../../lib/notify";
 
 export const prerender = false;
 
@@ -8,7 +8,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export const POST: APIRoute = async ({ request }) => {
-  const agent = agentFor(request.headers.get("authorization"));
+  const agent = await authorize(request.headers.get("authorization"));
   if (!agent) return json({ error: "unauthorized" }, 401);
 
   const body = await request.json().catch(() => null);
